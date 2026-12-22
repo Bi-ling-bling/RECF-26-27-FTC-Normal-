@@ -1,6 +1,7 @@
 #include "main.h"
 #include "lemlib/api.hpp"
 #include "pto.hpp"
+#include "claw.hpp"
 #include <cmath>
 
 namespace {
@@ -39,23 +40,35 @@ bool setLift(bool engage) {
     return valve.set_value(engage == liftValveLevel) == 1;
 }
 
-void stopAll() {
+void setClaw(int power) {
+    if constexpr (clawVerified) {
+        static pros::Motor claw(clawPort);
+        claw.move(power);
+    }
+}
+
+void stopDrive() {
     leftDrive.move(0);
     rightDrive.move(0);
 }
 
 void stopMotion() {
+    setClaw(0);
     chassis.cancelAllMotions();
-    stopAll();
+    stopDrive();
 }
 
 bool sensorsPresent() {
     return inertial.is_installed() && forwardSensor.is_installed() && sidewaysSensor.is_installed();
 }
 
+// Shape both sticks before choosing the eight- or six-motor drive path.
+lemlib::ExpoDriveCurve tankCurve(driveDeadband, driveMinOutput, driveCurveGain);
+
 int stick(pros::controller_analog_e_t axis) {
     const int value = master.get_analog(axis);
-    return value < -127 || value > 127 || std::abs(value) < 6 ? 0 : value;
+    if (value < -127 || value > 127) return 0;
+    return std::lround(tankCurve.curve(value));
 }
 
 void holdLift() {
@@ -67,17 +80,17 @@ void holdLift() {
 
 bool apply(Output out, int l, int r) {
     if (!setLift(out.valve)) {
-        stopAll();
+        stopDrive();
         return false;
     }
     if (out.mode == Mode::fault) {
-        stopAll();
+        stopDrive();
         holdLift();
         master.print(0, 0, "Lift fault");
         return false;
     }
     if (out.mode == Mode::drive) {
-        chassis.tank(l, r, true);
+        chassis.tank(l, r, true); // Inputs already curved by stick().
     } else if (out.mode == Mode::lifting || out.mode == Mode::liftIdle ||
                out.mode == Mode::closing) {
         leftFixed.move(l);
@@ -92,14 +105,14 @@ bool apply(Output out, int l, int r) {
             // Issue the nonblocking commands once, then monitor both positions.
             if (leftShared.move_absolute(out.target.left, closeRpm) != 1 ||
                 rightShared.move_absolute(out.target.right, closeRpm) != 1) {
-                stopAll();
+                stopDrive();
                 holdLift();
                 master.print(0, 0, "Close failed");
                 return false;
             }
         }
     } else {
-        stopAll();
+        stopDrive();
         if (out.mode == Mode::stoppingLift) {
             leftShared.set_brake_mode(pros::MotorBrake::coast);
             rightShared.set_brake_mode(pros::MotorBrake::coast);
@@ -137,7 +150,7 @@ void raiseFor(std::uint32_t duration) {
         if (started && out.mode == Mode::liftIdle) return;
         pros::delay(10);
     }
-    stopAll();
+    stopDrive();
 }
 }
 
@@ -146,8 +159,9 @@ void initialize() {
         master.print(0, 0, "Check config.hpp");
         return;
     }
+    setClaw(0);
     // Only a fresh program start selects drive by default.
-    stopAll();
+    stopDrive();
     pros::delay(stopMs);
     if (!setLift(false)) return;
     pros::delay(shiftMs);
@@ -174,7 +188,7 @@ void autonomous() {
     chassis.setPose(0, 0, 0);
     // Example only. Wait for completion before giving the shared motors to the lift.
     chassis.moveToPoint(0, 12, 2000, {.maxSpeed = 45}, false);
-    stopAll();
+    stopDrive();
     const auto pose = chassis.getPose();
     if (sensorsPresent() && std::hypot(pose.x, pose.y - 12) < 1.5)
         raiseFor(cfg::demoLiftMs);
@@ -182,6 +196,7 @@ void autonomous() {
 
 void opcontrol() {
     if (!cfg::hardwareVerified || !prepareControl()) return;
+    ClawControl claw;
     while (!pros::competition::is_disabled()) {
         const bool connected = master.is_connected() == 1;
         const bool up = connected && master.get_digital(pros::E_CONTROLLER_DIGITAL_R1) == 1;
@@ -190,8 +205,16 @@ void opcontrol() {
         const int l = drive ? stick(pros::E_CONTROLLER_ANALOG_LEFT_Y) : 0;
         const int r = drive ? stick(pros::E_CONTROLLER_ANALOG_RIGHT_Y) : 0;
         const auto out = pto.update(pros::millis(), up, down, positions(), connected);
-        if (!apply(out, l, r)) return;
+        if (!apply(out, l, r)) {
+            setClaw(0);
+            return;
+        }
+        if constexpr (cfg::clawVerified) {
+            const int l1 = master.get_digital(pros::E_CONTROLLER_DIGITAL_L1);
+            setClaw(claw.update(drive, l1));
+        }
         pros::delay(10);
     }
-    stopAll();
+    setClaw(0);
+    stopDrive();
 }

@@ -1,4 +1,4 @@
-# V5 tank drive and DR4B
+# V5 tank drive, DR4B and ratchet claw
 
 This starter uses PROS 4.2.3 and LemLib 0.5.6. **Motion is disabled by default.**
 Review [the hardware configuration](include/config.hpp) before setting `hardwareVerified` to true.
@@ -6,11 +6,33 @@ Review [the hardware configuration](include/config.hpp) before setting `hardware
 | Control | Action |
 | --- | --- |
 | Left and right Y | Tank drive with four motors per side in drive gear or three in lift gear |
+| Hold L1 | Run the independent 11 W claw in its permitted direction. Release to stop power. |
 | Hold R1 | Shift one motor per side to the lift and raise it |
 | Release R1 | Stop raising and hold position with the PTO engaged |
 | Tap R2 | Automatically return to the starting encoder positions, then shift back to eight-motor drive |
 | Tap R2 again while returning | Cancel the return and hold the lift |
 | Both lift buttons or controller loss | Cancel motion and keep the current gear |
+
+## Tank drive response
+
+Both Y sticks use the same LemLib exponential curve in six- and eight-motor drive.
+The medium setting maps inputs 32, 64, 95 and 127 to commands 16, 37, 71 and 127.
+Reverse mirrors forward. Inputs from -5 through 5 give zero to prevent stick drift.
+Tune `driveCurveGain` in `include/config.hpp` from its starting value of 1.010.
+Moving it closer to 1.0 gives a more linear response. Autonomous motion is unaffected.
+
+## Ratchet claw
+
+The example assumes a one-way ratchet and uses smart port 12. With the robot
+powered off, confirm the port and the permitted direction. Set the sign of
+`clawPort` to match the mounting and verify `clawPower` in `include/config.hpp`.
+Both `clawVerified` and `hardwareVerified` must be true to operate the claw.
+The code leaves the motor cartridge setting unchanged. Test unloaded and release
+L1 before a hard stop. No reverse command or automatic release is configured.
+
+Release L1 before the first press and after reconnecting the controller.
+Pressing both lift buttons also stops the claw until L1 is released.
+The autonomous demo leaves the claw off.
 
 ## How the return works
 
@@ -74,6 +96,6 @@ make -j3
 ```
 
 Setup verifies release archives and fills missing SDK files only. The host tests
-exercise [PTO sequencing](include/pto.hpp). The V5 build produces hot and cold
+exercise [PTO sequencing](include/pto.hpp) and [claw controls](include/claw.hpp). The V5 build produces hot and cold
 packages under `bin/`. Upload from a USB-connected computer using the PROS CLI
 or extension. No running cloud service is required.

@@ -53,3 +53,5 @@ test:
 	@mkdir -p bin
 	g++ -std=c++17 -Wall -Wextra -Werror -Iinclude tests/pto.cpp -o bin/pto-test
 	./bin/pto-test
+	g++ -std=c++17 -Wall -Wextra -Werror -Iinclude tests/claw.cpp -o bin/claw-test
+	./bin/claw-test
